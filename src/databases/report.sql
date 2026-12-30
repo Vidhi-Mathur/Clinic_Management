@@ -1,0 +1,13 @@
+CREATE TABLE IF NOT EXISTS reports (
+    reportId INT PRIMARY KEY AUTO_INCREMENT,
+    patientId INT NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    originalName VARCHAR(255) NOT NULL,
+    fileName VARCHAR(255) NOT NULL,
+    filePath VARCHAR(500) NOT NULL,
+    mimeType VARCHAR(100) NOT NULL,
+    fileSize INT NOT NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (patientId) REFERENCES patients(patientId)
+        ON DELETE CASCADE
+)

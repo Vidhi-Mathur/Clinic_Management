@@ -1,0 +1,1272 @@
+openapi: 3.0.3
+info:
+  title: Clinic Management System API
+  version: 1.0.0
+  description: >
+    REST API for the Clinic Management System backend supporting patient and doctor
+    authentication, profile management, appointment scheduling, doctor notes, and
+    medical report uploads/downloads.
+
+servers:
+  - url: http://localhost:3000
+    description: Local development server (uses PORT env var, defaults to 3000)
+
+tags:
+  - name: Health
+    description: Server and database health check
+  - name: Auth
+    description: User registration and login
+  - name: Doctors
+    description: Doctor listing and authorized patient profile access for doctors
+  - name: Patients
+    description: Authenticated patient profile management
+  - name: Appointments
+    description: Appointment requests, status updates, and doctor notes
+  - name: Reports
+    description: Medical report listing, upload, download, and deletion
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT obtained from POST /auth/signup or POST /auth/login.
+        Signed with SECRET_KEY, payload contains `{ userId, role }`, expires in 1d.
+
+  schemas:
+    Role:
+      type: string
+      enum:
+        - PATIENT
+        - DOCTOR
+
+    AppointmentStatus:
+      type: string
+      enum:
+        - REQUESTED
+        - ACCEPTED
+        - REJECTED
+        - COMPLETED
+
+    BloodGroup:
+      type: string
+      enum:
+        - A+
+        - A-
+        - B+
+        - B-
+        - AB+
+        - AB-
+        - O+
+        - O-
+
+    TokenResponse:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          description: Signed JWT containing userId and role (expires in 1d)
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+    MessageResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          example: Operation completed successfully
+
+    ErrorResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          example: Internal Server Error
+
+    ValidationErrorItem:
+      type: object
+      properties:
+        type:
+          type: string
+          example: field
+        value:
+          nullable: true
+        msg:
+          type: string
+          example: Invalid Email
+        path:
+          type: string
+          example: email
+        location:
+          type: string
+          enum:
+            - body
+            - params
+            - query
+            - headers
+            - cookies
+          example: body
+
+    ValidationErrorResponse:
+      type: object
+      required:
+        - errors
+      properties:
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationErrorItem'
+
+    SignupRequest:
+      type: object
+      required:
+        - name
+        - email
+        - password
+        - role
+      properties:
+        name:
+          type: string
+          description: User full name (trimmed, must not be empty)
+          example: Jane Doe
+        email:
+          type: string
+          format: email
+          description: Unique user email (trimmed and normalized)
+          example: jane@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: Minimum 8 characters
+          example: strongPassword123
+        role:
+          $ref: '#/components/schemas/Role'
+        specialization:
+          type: string
+          maxLength: 100
+          description: Required (trimmed, non-empty) when role is DOCTOR
+          example: Cardiology
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          description: Registered email address (trimmed and normalized)
+          example: jane@example.com
+        password:
+          type: string
+          format: password
+          example: strongPassword123
+
+    Doctor:
+      type: object
+      properties:
+        doctorId:
+          type: integer
+          example: 2
+        specialization:
+          type: string
+          maxLength: 100
+          example: Cardiology
+
+    Patient:
+      type: object
+      properties:
+        patientId:
+          type: integer
+          example: 1
+        dob:
+          type: string
+          format: date
+          nullable: true
+          example: '1995-04-12'
+        bloodGroup:
+          allOf:
+            - $ref: '#/components/schemas/BloodGroup'
+          nullable: true
+          example: O+
+        allergies:
+          type: string
+          nullable: true
+          maxLength: 2000
+          example: Penicillin
+
+    UpdatePatientProfileRequest:
+      type: object
+      minProperties: 1
+      description: At least one of dob, bloodGroup, or allergies must be provided.
+      properties:
+        dob:
+          type: string
+          format: date
+          nullable: true
+          description: Valid ISO 8601 date (YYYY-MM-DD), cannot be in the future (validated on PATCH /patient/me)
+          example: '1995-04-12'
+        bloodGroup:
+          allOf:
+            - $ref: '#/components/schemas/BloodGroup'
+          nullable: true
+          example: A+
+        allergies:
+          type: string
+          nullable: true
+          maxLength: 2000
+          example: Peanuts
+
+    RequestAppointmentRequest:
+      type: object
+      required:
+        - doctorId
+        - date
+        - reason
+      properties:
+        doctorId:
+          type: integer
+          minimum: 1
+          example: 2
+        date:
+          type: string
+          format: date-time
+          description: Valid ISO 8601 date/time in the future
+          example: '2027-01-15T10:30:00Z'
+        reason:
+          type: string
+          maxLength: 1000
+          description: Trimmed, non-empty reason for the appointment
+          example: Routine cardiac checkup
+
+    PatientAppointment:
+      type: object
+      properties:
+        appointmentId:
+          type: integer
+          example: 10
+        patientId:
+          type: integer
+          example: 1
+        doctorId:
+          type: integer
+          example: 2
+        appointmentDate:
+          type: string
+          format: date-time
+          example: '2027-01-15T10:30:00.000Z'
+        reason:
+          type: string
+          example: Routine cardiac checkup
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-30T12:00:00.000Z'
+        doctorName:
+          type: string
+          example: Dr. Smith
+        specialization:
+          type: string
+          example: Cardiology
+
+    DoctorAppointment:
+      type: object
+      properties:
+        appointmentId:
+          type: integer
+          example: 10
+        patientId:
+          type: integer
+          example: 1
+        doctorId:
+          type: integer
+          example: 2
+        appointmentDate:
+          type: string
+          format: date-time
+          example: '2027-01-15T10:30:00.000Z'
+        reason:
+          type: string
+          example: Routine cardiac checkup
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-30T12:00:00.000Z'
+        patientName:
+          type: string
+          example: Jane Doe
+
+    UpdateAppointmentStatusRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - ACCEPTED
+            - REJECTED
+          example: ACCEPTED
+
+    CreateAppointmentNoteRequest:
+      type: object
+      required:
+        - content
+      properties:
+        content:
+          type: string
+          maxLength: 5000
+          description: Trimmed, non-empty note content
+          example: Patient vitals normal. Follow up in 6 months.
+
+    AppointmentNote:
+      type: object
+      properties:
+        noteId:
+          type: integer
+          example: 5
+        appointmentId:
+          type: integer
+          example: 10
+        content:
+          type: string
+          example: Patient vitals normal. Follow up in 6 months.
+        createdAt:
+          type: string
+          format: date-time
+          example: '2027-01-15T11:00:00.000Z'
+        doctorName:
+          type: string
+          example: Dr. Smith
+
+    PatientReportSummary:
+      type: object
+      properties:
+        reportId:
+          type: integer
+          example: 3
+        title:
+          type: string
+          maxLength: 255
+          example: Blood Test Results
+        originalName:
+          type: string
+          example: blood-test.pdf
+        mimeType:
+          type: string
+          example: application/pdf
+        fileSize:
+          type: integer
+          description: Size in bytes
+          example: 245760
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-30T12:30:00.000Z'
+
+    DoctorReportSummary:
+      allOf:
+        - $ref: '#/components/schemas/PatientReportSummary'
+        - type: object
+          properties:
+            patientId:
+              type: integer
+              example: 1
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+
+    Unauthorized:
+      description: Missing, invalid, or expired Bearer token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missingHeader:
+              value:
+                message: Unauthorized
+            invalidHeader:
+              value:
+                message: Invalid authorization header
+            tokenExpired:
+              value:
+                message: Token expired
+            invalidToken:
+              value:
+                message: Invalid token
+
+    Forbidden:
+      description: Authenticated user lacks the required role or resource authorization
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: 'Forbidden: Insufficient permission'
+
+    NotFound:
+      description: Requested resource was not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    InternalServerError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: Internal Server Error
+
+paths:
+  /:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: >
+        Mounted via `src/routes/index.ts`. Executes `SELECT 1` against the MySQL pool
+        to verify that the server and database are reachable.
+      responses:
+        '200':
+          description: Server and database are reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - message
+                properties:
+                  status:
+                    type: string
+                    example: OK
+                  message:
+                    type: string
+                    example: Server and database are running
+        '503':
+          description: Database connection failed
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - message
+                properties:
+                  status:
+                    type: string
+                    example: ERROR
+                  message:
+                    type: string
+                    example: Database connection failed
+
+  /auth/signup:
+    post:
+      tags:
+        - Auth
+      summary: Register a new user (patient or doctor)
+      description: >
+        Creates a user record and corresponding patient or doctor profile record inside a
+        database transaction, then returns a signed JWT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignupRequest'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Email is already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: User already exists, try login instead
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Log in with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Incorrect password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Incorrect password
+        '404':
+          description: No user found with the provided email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: No user found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /doctor:
+    get:
+      tags:
+        - Doctors
+      summary: List doctors (optionally filtered by specialization)
+      description: Public endpoint. Returns all doctors if no specialization query parameter is provided.
+      parameters:
+        - name: specialization
+          in: query
+          required: false
+          description: Comma-separated list of specializations (e.g. `Cardiology,Dermatology`)
+          schema:
+            type: string
+          example: Cardiology,Dermatology
+      responses:
+        '200':
+          description: List of matching doctors
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - doctors
+                properties:
+                  doctors:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Doctor'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /doctor/{patientId}:
+    get:
+      tags:
+        - Doctors
+      summary: View an authorized patient's profile
+      description: >
+        Requires role `DOCTOR`. The doctor must have at least one appointment with the
+        patient whose status is `ACCEPTED` or `COMPLETED`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: patientId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        '200':
+          description: Patient profile (returned as a single-element array from the query result)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - patient
+                properties:
+                  patient:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Patient'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Insufficient role or no accepted/completed appointment with this patient
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                roleForbidden:
+                  value:
+                    message: 'Forbidden: Insufficient permission'
+                patientForbidden:
+                  value:
+                    message: Not authorized to view this patient
+        '404':
+          description: Patient not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Patient not found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags:
+        - Doctors
+      summary: Update an authorized patient's profile
+      description: >
+        Requires role `DOCTOR`. Runs `authorizationMiddleware`, `authorizeRole(Role.Doctor)`,
+        `updatePatientProfileValidation`, and `updateProfileByPatientId`. The doctor must have
+        at least one appointment with the patient whose status is `ACCEPTED` or `COMPLETED`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: patientId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              description: >
+                At least one of `dob`, `bloodGroup`, or `allergies` must be provided.
+                Note: unlike `PATCH /patient/me`, `src/validators/doctor.ts` does not enforce
+                `nullable: true`, a future-date check on `dob`, or a `maxLength` of 2000 on `allergies`.
+              properties:
+                dob:
+                  type: string
+                  format: date
+                  description: Valid strict ISO 8601 date (YYYY-MM-DD)
+                  example: '1995-04-12'
+                bloodGroup:
+                  $ref: '#/components/schemas/BloodGroup'
+                allergies:
+                  type: string
+                  example: Peanuts
+      responses:
+        '200':
+          description: Patient profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Patient profile updated successfully
+        '400':
+          description: Validation error or no fields provided for update
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationErrorResponse'
+                  - $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                validationFailed:
+                  value:
+                    errors:
+                      - type: field
+                        value: invalid
+                        msg: Invalid patient ID
+                        path: patientId
+                        location: params
+                noFieldsProvided:
+                  value:
+                    message: No fields provided for update
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Insufficient role or no accepted/completed appointment with this patient
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                roleForbidden:
+                  value:
+                    message: 'Forbidden: Insufficient permission'
+                patientForbidden:
+                  value:
+                    message: Not authorized to update this patient
+        '404':
+          description: Patient not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Patient not found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /patient/me:
+    get:
+      tags:
+        - Patients
+      summary: View authenticated patient's own profile
+      description: Requires role `PATIENT`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Patient profile (returned as a single-element array from the query result)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - patient
+                properties:
+                  patient:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Patient'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Patient not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Patient not found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags:
+        - Patients
+      summary: Update authenticated patient's own profile
+      description: >
+        Requires role `PATIENT`. At least one field (`dob`, `bloodGroup`, or `allergies`)
+        must be provided. `dob` must be a valid strict ISO 8601 date (`YYYY-MM-DD`) and
+        cannot be in the future.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePatientProfileRequest'
+      responses:
+        '200':
+          description: Patient profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Patient profile updated successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Patient not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Patient not found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /appointment:
+    post:
+      tags:
+        - Appointments
+      summary: Request a new appointment
+      description: >
+        Requires role `PATIENT`. Creates an appointment with status `REQUESTED` and
+        triggers an asynchronous email notification to the doctor.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestAppointmentRequest'
+      responses:
+        '201':
+          description: Appointment requested successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - appointmentId
+                properties:
+                  message:
+                    type: string
+                    example: Appointment requested successfully
+                  appointmentId:
+                    type: integer
+                    example: 10
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Doctor not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Doctor not found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    get:
+      tags:
+        - Appointments
+      summary: List all appointments for the authenticated user
+      description: >
+        Requires role `PATIENT` or `DOCTOR`. Ordered by `appointmentDate DESC`.
+        Patients receive `doctorName` and `specialization`; doctors receive `patientName`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of appointments
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - appointments
+                properties:
+                  appointments:
+                    type: array
+                    items:
+                      oneOf:
+                        - $ref: '#/components/schemas/PatientAppointment'
+                        - $ref: '#/components/schemas/DoctorAppointment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /appointment/{appointmentId}:
+    patch:
+      tags:
+        - Appointments
+      summary: Accept or reject a requested appointment
+      description: >
+        Requires role `DOCTOR`. Only updates appointments assigned to the authenticated doctor
+        with current status `REQUESTED`. Triggers an asynchronous email notification to the patient.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 10
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAppointmentStatusRequest'
+      responses:
+        '200':
+          description: Appointment status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Appointment accepted successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Appointment not found, not assigned to this doctor, or already processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Appointment not found, not assigned to you, or already processed
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /appointment/{appointmentId}/notes:
+    post:
+      tags:
+        - Appointments
+      summary: Add a note to an accepted appointment and complete it
+      description: >
+        Requires role `DOCTOR`. Uses a transaction with row locking (`FOR UPDATE`) to insert
+        the doctor note and update the appointment status from `ACCEPTED` to `COMPLETED`.
+        Only one note is permitted per appointment (`appointmentId` is unique in `notes`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 10
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointmentNoteRequest'
+      responses:
+        '201':
+          description: Doctor note added and appointment marked as COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Doctor note added and appointment completed successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Appointment not found or not assigned to this doctor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Appointment not found or unauthorized
+        '409':
+          description: Appointment is not in ACCEPTED status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Notes can only be added to accepted appointments
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    get:
+      tags:
+        - Appointments
+      summary: Get notes for an appointment
+      description: >
+        Requires role `PATIENT` or `DOCTOR`. Only accessible if the appointment belongs
+        to the authenticated user. Returns an array (`notes`) from the database query.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 10
+      responses:
+        '200':
+          description: Appointment notes retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - notes
+                properties:
+                  notes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AppointmentNote'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Notes not found or user is not authorized to access them
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Notes not found or you are not authorized to access them
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /report:
+    get:
+      tags:
+        - Reports
+      summary: List accessible medical reports
+      description: >
+        Requires role `PATIENT` or `DOCTOR`. Patients see their own reports. Doctors see
+        reports for patients with whom they have an `ACCEPTED` or `COMPLETED` appointment
+        (includes `patientId`). Ordered by `createdAt DESC`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of reports
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - reports
+                properties:
+                  reports:
+                    type: array
+                    items:
+                      oneOf:
+                        - $ref: '#/components/schemas/PatientReportSummary'
+                        - $ref: '#/components/schemas/DoctorReportSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags:
+        - Reports
+      summary: Upload a medical report
+      description: >
+        Requires role `PATIENT`. Accepts a single file upload (`report` field) with max
+        size **5 MB**. Allowed file types: `.pdf` (`application/pdf`), `.jpg`/`.jpeg`
+        (`image/jpeg`), `.png` (`image/png`). Invalid file type errors are passed from
+        multer to the global error handler as HTTP `500`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - report
+                - title
+              properties:
+                report:
+                  type: string
+                  format: binary
+                  description: PDF, JPG, JPEG, or PNG file (max 5 MB, 1 file)
+                title:
+                  type: string
+                  maxLength: 255
+                  description: Report title (trimmed, non-empty)
+                  example: Blood Test Results
+      responses:
+        '201':
+          description: Report uploaded successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - reportId
+                properties:
+                  message:
+                    type: string
+                    example: Report uploaded successfully
+                  reportId:
+                    type: integer
+                    example: 3
+        '400':
+          description: Missing file or invalid/missing report title
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationErrorResponse'
+                  - $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missingFile:
+                  value:
+                    message: Please upload a report
+                missingTitle:
+                  value:
+                    message: Report title is required
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          description: Disallowed file type, multer limit error, or unexpected server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Only PDF, JPG, JPEG and PNG files are allowed
+
+  /report/{reportId}:
+    get:
+      tags:
+        - Reports
+      summary: Download a medical report file
+      description: >
+        Requires role `PATIENT` (owner) or `DOCTOR` (with an `ACCEPTED` or `COMPLETED`
+        appointment with the patient). Streams the stored file as an attachment using the
+        original filename via `res.download`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 3
+      responses:
+        '200':
+          description: Binary file download
+          headers:
+            Content-Disposition:
+              description: Attachment header containing the original uploaded filename
+              schema:
+                type: string
+                example: attachment; filename="blood-test.pdf"
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Report not found or user is not authorized to access it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Report not found or you are not authorized to access it
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Reports
+      summary: Delete a medical report
+      description: >
+        Requires role `PATIENT`. Deletes the physical file from disk first and then removes
+        its record from the `reports` table.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 3
+      responses:
+        '200':
+          description: Report and stored file deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Report and stored file deleted successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Report not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Report not found
+        '500':
+          $ref: '#/components/responses/InternalServerError'
