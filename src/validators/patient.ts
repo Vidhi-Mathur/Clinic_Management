@@ -1,7 +1,6 @@
 import { body } from "express-validator";
 import { handleValidationErrors } from "./common";
-
-const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+import { bloodGroups } from "../constants/data";
 
 export const updatePatientProfileValidation = [
     //1 field min.

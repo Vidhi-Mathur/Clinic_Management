@@ -213,7 +213,7 @@ components:
           type: string
           format: date
           nullable: true
-          description: Valid ISO 8601 date (YYYY-MM-DD), cannot be in the future (validated on PATCH /patient/me)
+          description: Valid ISO 8601 date (YYYY-MM-DD), cannot be in the future
           example: '1995-04-12'
         bloodGroup:
           allOf:
@@ -671,23 +671,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              minProperties: 1
-              description: >
-                At least one of `dob`, `bloodGroup`, or `allergies` must be provided.
-                Note: unlike `PATCH /patient/me`, `src/validators/doctor.ts` does not enforce
-                `nullable: true`, a future-date check on `dob`, or a `maxLength` of 2000 on `allergies`.
-              properties:
-                dob:
-                  type: string
-                  format: date
-                  description: Valid strict ISO 8601 date (YYYY-MM-DD)
-                  example: '1995-04-12'
-                bloodGroup:
-                  $ref: '#/components/schemas/BloodGroup'
-                allergies:
-                  type: string
-                  example: Peanuts
+              $ref: '#/components/schemas/UpdatePatientProfileRequest'
       responses:
         '200':
           description: Patient profile updated successfully
